@@ -148,7 +148,7 @@ h2{font-size:15px;margin:0;font-weight:700;text-transform:uppercase;letter-spaci
         <button id="by-code" aria-pressed="true">Passcode</button>
         <button id="by-plate" aria-pressed="false">Plate</button>
       </div>
-      <input id="q" class="big" inputmode="numeric" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="00000" aria-label="Passcode">
+      <input id="q" class="big" inputmode="numeric" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="128" aria-label="Passcode">
     </div>
 
     <div id="result" class="panel" hidden></div>
@@ -234,7 +234,8 @@ h2{font-size:15px;margin:0;font-weight:700;text-transform:uppercase;letter-spaci
 const $ = id => document.getElementById(id);
 const el = (tag, attrs, ...kids) => { const e = document.createElement(tag); if (attrs) for (const k in attrs){ if (k==='class') e.className=attrs[k]; else if (k.startsWith('on')) e.addEventListener(k.slice(2), attrs[k]); else e.setAttribute(k, attrs[k]); } for (const c of kids) if (c!=null) e.append(c); return e; };
 const normPlate = s => String(s||'').toUpperCase().replace(/[^A-Z0-9]/g,'');
-const normCode = s => String(s||'').trim();
+// Passcodes are shown and matched without leading zeros: 00128 and 128 are the same code.
+const normCode = s => { const t=String(s==null?'':s).trim(); return /^\d+$/.test(t) ? t.replace(/^0+(?=\d)/,'') : t; };
 const pad = n => String(n).padStart(2,'0');
 const dayKey = d => d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate());
 const hhmm = ts => { const d=new Date(ts); return pad(d.getHours())+':'+pad(d.getMinutes()); };
@@ -256,7 +257,7 @@ let unsubs=[];
 try{ if(localStorage.getItem('gateDir')==='out') gateDir='out'; }catch(e){}
 const actLabel=()=>gateDir==='out'?'Log out':'Log in';
 const dirOf=x=>x.dir==='out'?'out':'in';
-const keyOf=x=>x.code?('c:'+x.code):(normPlate(x.plate)?('p:'+normPlate(x.plate)):('n:'+String(x.name||'').toLowerCase().trim()));
+const keyOf=x=>x.code?('c:'+normCode(x.code)):(normPlate(x.plate)?('p:'+normPlate(x.plate)):('n:'+String(x.name||'').toLowerCase().trim()));
 function setDir(d){
   gateDir=d; try{ localStorage.setItem('gateDir',d); }catch(e){}
   $('dir-in').setAttribute('aria-pressed', d==='in'); $('dir-out').setAttribute('aria-pressed', d==='out');
@@ -303,7 +304,7 @@ function show(v){
 
 function setMode(m){
   mode=m; $('by-code').setAttribute('aria-pressed', m==='code'); $('by-plate').setAttribute('aria-pressed', m==='plate');
-  const q=$('q'); q.value=''; q.inputMode = m==='code'?'numeric':'text'; q.placeholder = m==='code'?'00000':'ABC123';
+  const q=$('q'); q.value=''; q.inputMode = m==='code'?'numeric':'text'; q.placeholder = m==='code'?'128':'ABC123';
   q.setAttribute('aria-label', m==='code'?'Passcode':'License plate'); $('result').hidden=true; q.focus();
 }
 $('dir-in').onclick=()=>setDir('in'); $('dir-out').onclick=()=>setDir('out');
@@ -379,7 +380,7 @@ function statusLine(v){
 function errMsg(err, fallback){ return err && err.code==='permission-denied' ? 'This login does not have access. Ask the site owner.' : fallback; }
 async function logEntry(e, forceDir){
   const ts=Date.now(), dir=forceDir||gateDir;
-  const doc={ts, day:dayKey(new Date(ts)), dir, code:e.code||'', name:e.name||'', plate:e.plate||'', company:e.company||'', known:!!e.known, by:(auth.currentUser&&auth.currentUser.email)||''};
+  const doc={ts, day:dayKey(new Date(ts)), dir, code:normCode(e.code), name:e.name||'', plate:e.plate||'', company:e.company||'', known:!!e.known, by:(auth.currentUser&&auth.currentUser.email)||''};
   // Writes are queued offline and sent when the connection comes back, so don't wait on the server.
   const p=db.collection('log').add(doc);
   toast((dir==='out'?'Logged out ':'Logged in ')+(doc.name||doc.plate||doc.code)+' at '+hhmm(ts));
@@ -392,7 +393,7 @@ function entryRow(x, withDate, onDelete){
     el('span',{class:'t'}, withDate ? x.day.slice(5)+' '+hhmm(x.ts) : hhmm(x.ts)),
     el('span',{class:'n'}, el('span',{class:'tag '+dirOf(x),style:'margin-right:6px'},dirOf(x)==='out'?'Out':'In'), (x.name||'(no name)'), x.known?null:el('span',{class:'tag unk',style:'margin-left:6px'},'manual')),
     onDelete ? el('button',{class:'linkbtn x',onclick:onDelete,'aria-label':'Remove entry'},'Remove') : el('span',{class:'x'}),
-    el('span',{class:'s'}, [x.code&&('#'+x.code), x.plate, x.company].filter(Boolean).join(' · '))
+    el('span',{class:'s'}, [x.code&&('#'+normCode(x.code)), x.plate, x.company].filter(Boolean).join(' · '))
   );
 }
 
@@ -423,7 +424,7 @@ function renderOnsite(){
     el('span',{class:'t'}, (x.day===dayKey(new Date())?'':x.day.slice(5)+' ')+hhmm(x.ts)),
     el('span',{class:'n'}, x.name||'(no name)'),
     el('button',{class:'btn x',style:'padding:8px 12px',onclick:()=>logEntry({code:x.code,name:x.name,plate:x.plate,company:x.company,known:x.known},'out')},'Log out'),
-    el('span',{class:'s'}, [x.code&&('#'+x.code), x.plate, x.company].filter(Boolean).join(' · ')))));
+    el('span',{class:'s'}, [x.code&&('#'+normCode(x.code)), x.plate, x.company].filter(Boolean).join(' · ')))));
 }
 $('osearch').addEventListener('input', renderOnsite);
 
@@ -525,7 +526,7 @@ function spokenToChars(t, letters){
 }
 const titleCase=s=>String(s).replace(/\b([a-z])/g,m=>m.toUpperCase());
 function cleanFor(kind, t){
-  if(kind==='code'){ const d=spokenToChars(t,false).replace(/\D/g,''); return d && d.length<5 ? d.padStart(5,'0') : d; }
+  if(kind==='code'){ const d=spokenToChars(t,false).replace(/\D/g,''); return normCode(d); }
   if(kind==='plate') return spokenToChars(t,true);
   if(kind==='name'||kind==='company') return titleCase(t.trim());
   return t.trim();
@@ -630,10 +631,10 @@ function openForm(v){
 }
 
 function visitorRef(id, code){
-  const existing = id ? null : visitors.find(x=>x.code===code);
+  const existing = id ? null : visitors.find(x=>x.code===normCode(code));
   return db.doc('visitors/'+(id || (existing&&existing.id) || db.collection('visitors').doc().id));
 }
-const vdata=d=>({code:d.code,name:d.name||'',plate:d.plate||'',company:d.company||'',updated:Date.now()});
+const vdata=d=>({code:normCode(d.code),name:d.name||'',plate:d.plate||'',company:d.company||'',updated:Date.now()});
 async function saveVisitor(id, d){
   const ref=visitorRef(id, d.code);
   try{ await ref.set(vdata(d)); return ref.id; }
@@ -652,7 +653,7 @@ function parseList(text){
       else if(c==='"') q=true; else if(c===sep){ cells.push(cur); cur=''; } else cur+=c; }
     cells.push(cur);
     let [code,name,plate,company]=cells.map(s=>s.trim());
-    code=(code||'').replace(/^="?|"$/g,'');
+    code=normCode((code||'').replace(/^="?|"$/g,''));
     if(!code || /^(code|passcode)$/i.test(code)) continue;
     out.push({code,name:name||'',plate:(plate||'').toUpperCase(),company:company||''});
   }
@@ -693,7 +694,7 @@ async function loadRange(){
 }
 function csv(){
   const lines=['Date,Time,In/Out,Passcode,Name,Plate,Company,On list,Logged by'];
-  rangeRows.slice().reverse().forEach(x=>{ const [d,tm]=stamp(x.ts).split(' '); lines.push([d,tm,dirOf(x)==='out'?'Out':'In',x.code?'="'+x.code+'"':'',x.name,x.plate,x.company,x.known?'yes':'no',x.by||''].map((v,i)=>i===3?v:cq(v)).join(',')); });
+  rangeRows.slice().reverse().forEach(x=>{ const [d,tm]=stamp(x.ts).split(' '); lines.push([d,tm,dirOf(x)==='out'?'Out':'In',x.code?'="'+normCode(x.code)+'"':'',x.name,x.plate,x.company,x.known?'yes':'no',x.by||''].map((v,i)=>i===3?v:cq(v)).join(',')); });
   return lines.join('\n');
 }
 $('exp').onclick=()=>{
@@ -732,7 +733,7 @@ function start(){
   let vDone=false, lDone=false;
   const fail=what=>e=>{ st.hidden=false; st.textContent = e&&e.code==='permission-denied' ? 'This login does not have access to the gate log. Ask the site owner to add your email.' : 'Lost connection to the '+what+'. Reload the page.'; };
   unsubs.push(db.collection('visitors').onSnapshot({includeMetadataChanges:true}, s=>{
-    visitors=s.docs.map(d=>Object.assign({id:d.id},d.data())).filter(v=>v.code!=null).map(v=>Object.assign(v,{code:String(v.code)}));
+    visitors=s.docs.map(d=>Object.assign({id:d.id},d.data())).filter(v=>v.code!=null).map(v=>Object.assign(v,{code:normCode(v.code)}));
     renderVisitors(); if(!$('result').contains(document.activeElement)) renderResult(); if(!s.metadata.fromCache && !vDone){ vDone=true; ready(); }
   }, fail('visitor list')));
   unsubs.push(db.collection('log').orderBy('ts','desc').limit(1000).onSnapshot({includeMetadataChanges:true}, s=>{
