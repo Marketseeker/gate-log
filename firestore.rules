@@ -1,22 +1,39 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Only these sign-ins can read or change anything.
-    function staff() {
+    // The admin: can do everything, including the Photos page.
+    function admin() {
       return request.auth != null
         && request.auth.token.email.lower() in [
-          'REPLACE_WITH_EMAILS'
+          'REPLACE_WITH_ADMIN_EMAILS'
         ];
+    }
+    // Everyone who may use the gate (guards and the admin).
+    function staff() {
+      return admin() || (request.auth != null
+        && request.auth.token.email.lower() in [
+          'REPLACE_WITH_GUARD_EMAILS'
+        ]);
     }
     match /visitors/{id} {
       allow read, write: if staff();
-      // Up to 4 small photos per visitor (stored as JPEG text).
-      match /photos/{photo} {
-        allow read, delete: if staff();
-        allow create, update: if staff() && request.resource.data.data is string
-          && request.resource.data.data.size() < 1000000;
-      }
+      // Photos saved by the first version. Admin only; moved to visitPhotos when the admin opens Photos.
+      match /photos/{photo} { allow read, delete: if admin(); }
     }
+    match /{path=**}/photos/{photo} { allow read: if admin(); }
+    // Vehicle photos taken at each visit. Guards can add them but never see them.
+    match /visitPhotos/{id} {
+      allow create: if staff() && request.resource.data.data is string
+        && request.resource.data.data.size() < 1000000;
+      allow read, delete: if admin();
+    }
+    // Small copies of the same photos for the admin's Photos page.
+    match /photoIndex/{id} {
+      allow create: if staff() && request.resource.data.thumb is string
+        && request.resource.data.thumb.size() < 200000;
+      allow read, delete: if admin();
+    }
+    match /meta/{id}     { allow read, write: if admin(); }
     match /log/{id}      { allow read, write: if staff(); }
     match /{other=**}    { allow read, write: if false; }
   }

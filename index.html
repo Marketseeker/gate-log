@@ -32,8 +32,8 @@ header{position:sticky;top:env(safe-area-inset-top,0px);z-index:5;background:var
 .bar{max-width:560px;margin:0 auto;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));padding-block:10px;display:flex;align-items:center;gap:12px}
 .bar h1{font-size:18px;margin:0;font-weight:700;letter-spacing:.01em;flex:1}
 .clock{font-family:var(--mono);font-size:14px;color:var(--muted);font-variant-numeric:tabular-nums}
-nav{display:grid;grid-template-columns:repeat(3,1fr);max-width:560px;margin:0 auto;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
-nav button{background:none;border:0;border-bottom:3px solid transparent;padding:10px 4px;font:600 15px var(--sans);color:var(--muted);cursor:pointer}
+nav{display:flex;max-width:560px;margin:0 auto;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+nav button{flex:1 1 0;min-width:0;background:none;border:0;border-bottom:3px solid transparent;padding:10px 4px;font:600 15px var(--sans);color:var(--muted);cursor:pointer}
 nav button[aria-selected="true"]{color:var(--fg);border-bottom-color:var(--accent)}
 .panel{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px;display:flex;flex-direction:column;gap:12px;min-width:0}
 label{font-size:13px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.06em}
@@ -105,6 +105,14 @@ h2{font-size:15px;margin:0;font-weight:700;text-transform:uppercase;letter-spaci
 .photo.busy{display:grid;place-items:center;color:var(--muted);font-size:13px}
 .viewer{position:fixed;inset:0;z-index:30;background:rgba(0,0,0,.92);display:grid;place-items:center;padding:16px}
 .viewer img{max-width:100%;max-height:100%;object-fit:contain}
+.gal{display:grid;grid-template-columns:repeat(auto-fill,minmax(100px,1fr));gap:8px}
+.gcard{display:flex;flex-direction:column;gap:3px;min-width:0;background:none;border:0;padding:0;text-align:left;color:var(--fg);cursor:zoom-in;font:inherit}
+.gcard img{width:100%;aspect-ratio:1;object-fit:cover;border-radius:8px;background:var(--chip);border:1px solid var(--line);display:block}
+.gcard .c1{font-size:13px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.gcard .c2{font-size:12px;color:var(--muted)}
+.ghead{display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin:14px 0 6px;font-weight:700}
+.ghead:first-child{margin-top:0}
+.viewer .cap{position:absolute;left:0;right:0;bottom:0;padding:12px 16px calc(12px + env(safe-area-inset-bottom,0px));color:#fff;background:rgba(0,0,0,.55);font-size:15px}
 .viewer button{position:absolute;top:calc(12px + env(safe-area-inset-top,0px));right:12px}
 .login h1{font-size:24px;margin:0}
 @media (prefers-reduced-motion:no-preference){.flash{animation:fl .6s ease}@keyframes fl{from{background:var(--accent);}}}
@@ -130,6 +138,7 @@ h2{font-size:15px;margin:0;font-weight:700;text-transform:uppercase;letter-spaci
   <nav role="tablist">
     <button id="tab-gate" role="tab" aria-selected="true" data-view="gate">Gate</button>
     <button id="tab-visitors" role="tab" aria-selected="false" data-view="visitors">Visitors</button>
+    <button id="tab-photos" role="tab" aria-selected="false" data-view="photos" hidden>Photos</button>
     <button id="tab-log" role="tab" aria-selected="false" data-view="log">Log</button>
   </nav>
 </header>
@@ -189,6 +198,19 @@ h2{font-size:15px;margin:0;font-weight:700;text-transform:uppercase;letter-spaci
         <input type="file" id="impfile" accept=".csv,.txt,text/csv,text/plain" aria-label="Choose a CSV file">
         <button class="btn primary" id="impgo">Import</button>
       </div>
+    </div>
+  </section>
+
+  <!-- PHOTOS -->
+  <section id="view-photos" hidden class="wrap" style="padding:0;gap:14px">
+    <div class="panel">
+      <div class="seg" role="group" aria-label="Sort photos">
+        <button id="g-date" aria-pressed="true">Newest first</button>
+        <button id="g-visitor" aria-pressed="false">By visitor</button>
+      </div>
+      <input id="gsearch" placeholder="Search code, name, company" aria-label="Search photos" autocomplete="off">
+      <p class="note" id="gcount">Loading photos…</p>
+      <div id="gallery"></div>
     </div>
   </section>
 
@@ -265,6 +287,7 @@ function setDir(d){
 }
 function lastSeen(){ const m=new Map(); for(const x of recent){ const k=keyOf(x); if(!m.has(k)) m.set(k,x); } return m; }
 let editing=null;
+let lastVisit=null; // the visit just logged, so the guard can add vehicle photos
 
 // ---- login ----
 $('loginform').addEventListener('submit', async e=>{
@@ -283,6 +306,10 @@ auth.onAuthStateChanged(user=>{
   unsubs.forEach(f=>{ try{f();}catch(e){} }); unsubs=[];
   if(!user){ visitors=[]; recent=[]; $('appview').hidden=true; $('loginview').hidden=false; $('lpass').value=''; setTimeout(()=>$('lemail').focus(),0); return; }
   $('loginview').hidden=true; $('appview').hidden=false;
+  $('tab-photos').hidden=true; gallery=[]; galleryStale=true;
+  // Only the admin may read meta/*, so a successful read means this login is the admin.
+  db.doc('meta/photoIndex').get().then(()=>{ if(auth.currentUser===user) $('tab-photos').hidden=false; }).catch(()=>{});
+  if(!$('view-photos').hidden) show('gate');
   start();
 });
 
@@ -297,8 +324,9 @@ let tt; function toast(msg){ const t=$('toast'); t.textContent=msg; t.hidden=fal
 document.querySelectorAll('nav button').forEach(b=>b.addEventListener('click',()=>show(b.dataset.view)));
 function show(v){
   document.querySelectorAll('nav button').forEach(b=>b.setAttribute('aria-selected', b.dataset.view===v));
-  ['gate','visitors','log'].forEach(n=>$('view-'+n).hidden = n!==v);
+  ['gate','visitors','photos','log'].forEach(n=>$('view-'+n).hidden = n!==v);
   if (v==='log') loadRange();
+  if (v==='photos') loadGallery();
   if (v==='gate') setTimeout(()=>$('q').focus(),0);
 }
 
@@ -320,7 +348,16 @@ function findMatch(raw){
 
 function renderResult(){
   const raw=$('q').value, r=$('result'); r.replaceChildren(); r.classList.remove('unknown');
-  if (!raw.trim()){ r.hidden=true; return; }
+  if (!raw.trim()){
+    if(!lastVisit){ r.hidden=true; return; }
+    const x=recent.find(y=>y.id===lastVisit.id)||lastVisit;
+    r.hidden=false;
+    r.append(el('div',{class:'row',style:'align-items:center'}, el('span',{class:'tag '+dirOf(x)}, dirOf(x)==='out'?'Logged out':'Logged in'), el('span',{class:'here',style:'flex:1'}, (x.name||x.plate||'#'+x.code)+' at '+hhmm(x.ts)), el('button',{class:'linkbtn',onclick:()=>{ lastVisit=null; renderResult(); $('q').focus(); }},'Done')),
+      el('p',{class:'note'}, [x.code&&('#'+normCode(x.code)), x.plate, x.company].filter(Boolean).join(' · ')),
+      visitPhotoBox(x));
+    return;
+  }
+  lastVisit=null;
   r.hidden=false;
   if (mode==='plate'){
     const p=normPlate(raw), all=p?visitors.filter(x=>normPlate(x.plate)===p):[];
@@ -336,7 +373,6 @@ function renderResult(){
       el('div',{class:'row',style:'align-items:center'}, el('span',{class:'tag ok'},'On list'), el('span',{class:'mono',style:'flex:0;font-weight:600'}, v.code)),
       el('dl',{class:'who'}, el('dt',null,'Name'), el('dd',null,v.name||'—'), el('dt',null,'Plate'), el('dd',{class:'mono'},v.plate||'—'), el('dt',null,'Company'), el('dd',null,v.company||'—')),
       statusLine(v),
-      photoStrip(v.id),
       el('button',{class:'btn primary huge'+(gateDir==='out'?' out':''),onclick:()=>logEntry({code:v.code,name:v.name,plate:v.plate,company:v.company,known:true})},actLabel())
     );
     return;
@@ -365,7 +401,6 @@ function renderResult(){
     el('div',{class:'field'}, el('label',{for:'u-name'},'Name'), withMic(f.name,'name')),
     el('div',{class:'field'}, el('label',{for:'u-plate'},'Plate'), withMic(f.plate,'plate')),
     el('div',{class:'field'}, el('label',{for:'u-company'},'Company'), withMic(f.company,'company')),
-    el('p',{class:'note'},'Tick "Also add to visitor list" to add photos for this person later from the Visitors tab.'),
     el('label',{class:'check',for:'u-save',style:'text-transform:none;letter-spacing:0;color:var(--fg);font-weight:500'}, save, 'Also add to visitor list'),
     go
   );
@@ -382,9 +417,10 @@ async function logEntry(e, forceDir){
   const ts=Date.now(), dir=forceDir||gateDir;
   const doc={ts, day:dayKey(new Date(ts)), dir, code:normCode(e.code), name:e.name||'', plate:e.plate||'', company:e.company||'', known:!!e.known, by:(auth.currentUser&&auth.currentUser.email)||''};
   // Writes are queued offline and sent when the connection comes back, so don't wait on the server.
-  const p=db.collection('log').add(doc);
+  const ref=db.collection('log').doc(); const p=ref.set(doc);
   toast((dir==='out'?'Logged out ':'Logged in ')+(doc.name||doc.plate||doc.code)+' at '+hhmm(ts));
-  if(!forceDir){ $('q').value=''; renderResult(); $('q').focus(); }
+  lastVisit=Object.assign({id:ref.id}, doc);
+  $('q').value=''; renderResult(); window.scrollTo({top:0}); 
   p.catch(err=>toast(errMsg(err,'Could not save that entry. Try again.')));
 }
 
@@ -392,8 +428,10 @@ function entryRow(x, withDate, onDelete){
   return el('div',{class:'item'},
     el('span',{class:'t'}, withDate ? x.day.slice(5)+' '+hhmm(x.ts) : hhmm(x.ts)),
     el('span',{class:'n'}, el('span',{class:'tag '+dirOf(x),style:'margin-right:6px'},dirOf(x)==='out'?'Out':'In'), (x.name||'(no name)'), x.known?null:el('span',{class:'tag unk',style:'margin-left:6px'},'manual')),
-    onDelete ? el('button',{class:'linkbtn x',onclick:onDelete,'aria-label':'Remove entry'},'Remove') : el('span',{class:'x'}),
-    el('span',{class:'s'}, [x.code&&('#'+normCode(x.code)), x.plate, x.company].filter(Boolean).join(' · '))
+    onDelete ? el('span',{class:'x',style:'display:flex;flex-direction:column;align-items:flex-end'},
+        el('button',{class:'linkbtn',onclick:()=>{ lastVisit=x; $('q').value=''; renderResult(); window.scrollTo({top:0,behavior:'smooth'}); },'aria-label':'Add vehicle photos'},'Photos'),
+        el('button',{class:'linkbtn',onclick:onDelete,'aria-label':'Remove entry'},'Remove')) : el('span',{class:'x'}),
+    el('span',{class:'s'}, [x.code&&('#'+normCode(x.code)), x.plate, x.company, x.photos?(x.photos+(x.photos===1?' photo':' photos')):''].filter(Boolean).join(' · '))
   );
 }
 
@@ -429,15 +467,12 @@ function renderOnsite(){
 $('osearch').addEventListener('input', renderOnsite);
 
 
-// ---- PHOTOS (stored as small JPEGs in Firestore under visitors/{id}/photos) ----
+// ---- VISIT PHOTOS ----
+// Vehicle photos taken at a visit (one log entry). Guards can add them but never see them.
+// Only the admin can view them, on the Photos page.
+//   visitPhotos/{id}  full photo + visit details (admin read only)
+//   photoIndex/{id}   small copy for the Photos page (admin read only)
 const MAX_PHOTOS=4;
-const photoCache=new Map(); // visitor id -> [{id,data,ts}]
-async function loadPhotos(vid, force){
-  if(!force && photoCache.has(vid)) return photoCache.get(vid);
-  const s=await db.collection('visitors/'+vid+'/photos').orderBy('ts').get();
-  const list=s.docs.map(d=>Object.assign({id:d.id},d.data()));
-  photoCache.set(vid,list); return list;
-}
 function shrink(file){
   return new Promise((res,rej)=>{
     const url=URL.createObjectURL(file), img=new Image();
@@ -458,50 +493,134 @@ function shrink(file){
     img.src=url;
   });
 }
-function viewPhoto(src){
-  const v=el('div',{class:'viewer',role:'dialog','aria-label':'Photo'}, el('img',{src,alt:'Visitor photo'}), el('button',{class:'btn',onclick:()=>v.remove()},'Close'));
+function thumbOf(dataUrl){
+  return new Promise((res,rej)=>{ const img=new Image(); img.onload=()=>{
+    const k=Math.min(1,260/Math.max(img.naturalWidth,img.naturalHeight)); const c=document.createElement('canvas');
+    c.width=Math.round(img.naturalWidth*k); c.height=Math.round(img.naturalHeight*k); c.getContext('2d').drawImage(img,0,0,c.width,c.height);
+    res(c.toDataURL('image/jpeg',.6)); }; img.onerror=rej; img.src=dataUrl; });
+}
+function viewPhoto(src, caption, onDelete){
+  const img=el('img',{alt:'Vehicle photo'});
+  const bar=el('div',{class:'cap'}, el('div',null,caption||''));
+  const v=el('div',{class:'viewer',role:'dialog','aria-label':'Photo'}, img, el('button',{class:'btn',onclick:()=>v.remove()},'Close'), bar);
+  if(onDelete){
+    const del=el('button',{class:'btn danger',style:'position:static;margin-top:8px',onclick:()=>{
+      del.replaceWith(el('div',{class:'confirm',style:'margin-top:8px'},'Delete this photo for good?',
+        el('button',{class:'btn danger',style:'position:static',onclick:async()=>{ try{ await onDelete(); v.remove(); toast('Photo deleted'); }catch(e){ toast(errMsg(e,'Could not delete')); } }},'Delete'),
+        el('button',{class:'btn',style:'position:static',onclick:()=>v.remove()},'Keep')));
+    }},'Delete photo');
+    bar.append(del);
+  }
+  if(typeof src==='string') img.src=src; else src.then(u=>{ img.src=u; }).catch(e=>{ v.remove(); toast(errMsg(e,'Could not open the photo')); });
   v.addEventListener('click',e=>{ if(e.target===v) v.remove(); });
   document.body.append(v);
 }
-// A strip of up to 4 photos for a visitor, with add and delete.
-function photoStrip(vid){
-  const box=el('div',{class:'photos','aria-label':'Photos'});
+function visitorById(vid){ return visitors.find(x=>x.id===vid); }
+let galleryStale=true;
+const savedCount=new Map(); // log id -> photos saved from this phone (the log entry also keeps a count)
+// The "Vehicle photos" box for one visit. Shows only how many were saved, never the pictures.
+function visitPhotoBox(entry){
+  const box=el('div',{class:'field'});
   let busy=false;
-  const draw=list=>{
-    box.replaceChildren();
-    list.forEach(ph=>box.append(el('div',{class:'photo'},
-      el('img',{src:ph.data,alt:'Visitor photo',onclick:()=>viewPhoto(ph.data)}),
-      el('button',{class:'del','aria-label':'Delete photo',onclick:()=>{
-        const c=el('div',{class:'confirm',style:'grid-column:1/-1'},'Delete this photo?',
-          el('button',{class:'btn danger',onclick:async()=>{ try{ await db.doc('visitors/'+vid+'/photos/'+ph.id).delete(); draw(await loadPhotos(vid,true)); toast('Photo deleted'); }catch(e){ toast(errMsg(e,'Could not delete photo')); c.remove(); } }},'Delete'),
-          el('button',{class:'btn',onclick:()=>c.remove()},'Keep'));
-        box.append(c);
-      }},'×'))));
-    if(busy){ box.append(el('div',{class:'photo busy'},'Saving…')); return; }
-    if(list.length<MAX_PHOTOS){
-      const cam=el('input',{type:'file',accept:'image/*',capture:'environment'});
-      const lib=el('input',{type:'file',accept:'image/*'});
+  const count=()=>Math.max(savedCount.get(entry.id)||0, entry.photos||0);
+  const draw=()=>{
+    box.replaceChildren(el('label',null,'Vehicle photos for this visit'));
+    const n=count();
+    const row=el('div',{class:'photos'});
+    for(let k=0;k<n;k++) row.append(el('div',{class:'photo busy',style:'color:var(--accent);font-weight:700'},'✓ Saved'));
+    if(busy) row.append(el('div',{class:'photo busy'},'Saving…'));
+    else if(n<MAX_PHOTOS){
+      const cam=el('input',{type:'file',accept:'image/*',capture:'environment'}), lib=el('input',{type:'file',accept:'image/*'});
       const onPick=async e=>{
         const file=e.target.files&&e.target.files[0]; if(!file) return;
-        busy=true; draw(list);
+        busy=true; draw();
         try{
-          const data=await shrink(file);
-          await db.collection('visitors/'+vid+'/photos').add({data, ts:Date.now(), by:(auth.currentUser&&auth.currentUser.email)||''});
-          busy=false; draw(await loadPhotos(vid,true)); toast('Photo saved');
-        }catch(err){ busy=false; draw(list); toast(errMsg(err,'Could not save the photo. Try again.')); }
+          const data=await shrink(file), thumb=await thumbOf(data), ts=Date.now();
+          const v=entry.vid?visitorById(entry.vid):visitors.find(x=>x.code===normCode(entry.code));
+          const meta={logId:entry.id, vid:v?v.id:'', code:normCode(entry.code), name:entry.name||'', plate:entry.plate||'', company:entry.company||'', dir:dirOf(entry), visitTs:entry.ts, day:entry.day, ts, by:(auth.currentUser&&auth.currentUser.email)||''};
+          const ref=db.collection('visitPhotos').doc(), b=db.batch();
+          b.set(ref, Object.assign({data}, meta));
+          b.set(db.doc('photoIndex/'+ref.id), Object.assign({thumb}, meta));
+          b.update(db.doc('log/'+entry.id), {photos: count()+1});
+          await b.commit();
+          savedCount.set(entry.id, count()+1); galleryStale=true; toast('Photo saved');
+        }catch(err){ toast(errMsg(err,'Could not save the photo. Try again.')); }
+        busy=false; draw();
       };
       cam.addEventListener('change',onPick); lib.addEventListener('change',onPick);
-      box.append(el('label',{class:'photo add'}, cam, el('span',null,'+ Take photo')));
-      box.append(el('label',{class:'photo add',style:'font-weight:500;color:var(--muted)'}, lib, el('span',null,'From phone')));
+      row.append(el('label',{class:'photo add'}, cam, el('span',null,'+ Take photo')));
+      row.append(el('label',{class:'photo add',style:'font-weight:500;color:var(--muted)'}, lib, el('span',null,'From phone')));
     }
+    box.append(row, el('p',{class:'note'}, n ? n+' of '+MAX_PHOTOS+' saved. Only the admin can see them.' : 'Up to '+MAX_PHOTOS+'. Only the admin can see them.'));
   };
-  box.append(el('div',{class:'photo busy'},'Loading…'));
-  loadPhotos(vid).then(draw).catch(e=>{ box.replaceChildren(el('p',{class:'note',style:'grid-column:1/-1'},errMsg(e,'Could not load photos.'))); });
-  return box;
+  draw(); return box;
 }
-async function deletePhotos(vid){
-  const s=await db.collection('visitors/'+vid+'/photos').get();
-  if(s.empty) return; const b=db.batch(); s.docs.forEach(d=>b.delete(d.ref)); await b.commit(); photoCache.delete(vid);
+
+// ---- PHOTOS PAGE (admin only) ----
+let gallery=[], gSort='date', gLoading=false;
+try{ if(localStorage.getItem('gSort')==='visitor') gSort='visitor'; }catch(e){}
+function setGSort(m){ gSort=m; try{ localStorage.setItem('gSort',m); }catch(e){} $('g-date').setAttribute('aria-pressed',m==='date'); $('g-visitor').setAttribute('aria-pressed',m==='visitor'); renderGallery(); }
+$('g-date').onclick=()=>setGSort('date'); $('g-visitor').onclick=()=>setGSort('visitor');
+$('gsearch').addEventListener('input',()=>renderGallery());
+// Photos taken with the first version (saved under each visitor) are moved over once.
+async function backfillIndex(){
+  const flag=await db.doc('meta/photoIndex').get();
+  if(flag.exists && flag.data().v2) return;
+  $('gcount').textContent='Getting older photos ready (one time only)…';
+  const s=await db.collectionGroup('photos').get();
+  for(const d of s.docs){
+    const x=d.data(); if(!x||!x.data) continue;
+    const vid=d.ref.parent.parent.id, v=visitorById(vid)||{}, ts=x.ts||Date.now();
+    const meta={logId:'', vid, code:v.code||'', name:v.name||'', plate:v.plate||'', company:v.company||'', dir:'', visitTs:ts, day:dayKey(new Date(ts)), ts, by:x.by||''};
+    const b=db.batch();
+    b.set(db.doc('visitPhotos/'+d.id), Object.assign({data:x.data}, meta));
+    b.set(db.doc('photoIndex/'+d.id), Object.assign({thumb:await thumbOf(x.data)}, meta));
+    b.delete(d.ref);
+    await b.commit();
+  }
+  await db.doc('meta/photoIndex').set({v2:true, ts:Date.now()});
+}
+async function loadGallery(){
+  if(gLoading || (!galleryStale && gallery.length)) { renderGallery(); return; }
+  gLoading=true;
+  try{
+    await backfillIndex();
+    const s=await db.collection('photoIndex').orderBy('ts','desc').limit(1000).get();
+    gallery=s.docs.map(d=>Object.assign({id:d.id},d.data())); galleryStale=false;
+    renderGallery();
+  }catch(e){ $('gcount').textContent=errMsg(e,'Could not load photos. Try again in a moment.'); }
+  gLoading=false;
+}
+const longDay=d=>{ const [y,m,dd]=d.split('-').map(Number); return new Date(y,m-1,dd).toLocaleDateString([], {weekday:'long', month:'long', day:'numeric', year:'numeric'}); };
+function renderGallery(){
+  const box=$('gallery'); if(!box) return; box.replaceChildren();
+  const q=$('gsearch').value.trim().toLowerCase(), qc=normCode(q), qp=normPlate(q);
+  const rows=gallery.map(g=>{ const v=g.vid&&visitorById(g.vid); return Object.assign({}, g, {code:v?v.code:normCode(g.code), name:v?v.name:g.name, company:v?v.company:g.company}); })
+    .filter(g=>!q || g.code===qc || (g.name||'').toLowerCase().includes(q) || (g.company||'').toLowerCase().includes(q) || (qp && normPlate(g.plate).includes(qp)) || (g.day||'').includes(q));
+  const people=new Set(rows.map(g=>g.vid||g.code||g.name)).size;
+  $('gcount').textContent = gallery.length ? rows.length+(rows.length===1?' photo':' photos')+' · '+people+(people===1?' visitor':' visitors')+(q?' (filtered)':'') : '';
+  if(!gallery.length){ box.append(el('p',{class:'empty'},'No photos yet. Guards add vehicle photos right after they log someone in or out.')); return; }
+  if(!rows.length){ box.append(el('p',{class:'empty'},'No photos match.')); return; }
+  const card=(g,showName)=>el('button',{class:'gcard',onclick:()=>viewPhoto(
+      db.doc('visitPhotos/'+g.id).get().then(d=>{ if(!d.exists) throw new Error('gone'); return d.data().data; }),
+      (g.code?'#'+g.code+' · ':'')+(g.name||'(no name)')+(g.plate?' · '+g.plate:'')+' · '+(g.dir==='out'?'Out ':g.dir==='in'?'In ':'')+(g.day||'')+' '+hhmm(g.visitTs||g.ts),
+      async()=>{ const b=db.batch(); b.delete(db.doc('visitPhotos/'+g.id)); b.delete(db.doc('photoIndex/'+g.id)); await b.commit(); gallery=gallery.filter(x=>x.id!==g.id); renderGallery(); })},
+    el('img',{src:g.thumb,alt:'Vehicle photo, '+(g.name||g.code||'visitor'),loading:'lazy'}),
+    el('span',{class:'c1'}, showName ? (g.code?g.code+' ':'')+(g.name||'(no name)') : (g.dir==='out'?'Out ':g.dir==='in'?'In ':'')+hhmm(g.visitTs||g.ts)),
+    el('span',{class:'c2'}, showName ? (g.dir==='out'?'Out ':g.dir==='in'?'In ':'')+hhmm(g.visitTs||g.ts) : (g.day||'').slice(5)));
+  const groups=new Map(), keyFn = gSort==='date' ? (g=>g.day||'') : (g=>g.vid||('c:'+g.code));
+  rows.forEach(g=>{ const k=keyFn(g); if(!groups.has(k)) groups.set(k,[]); groups.get(k).push(g); });
+  let keys=[...groups.keys()];
+  if(gSort==='date') keys.sort().reverse();
+  else keys.sort((a,b)=>String(groups.get(a)[0].code).localeCompare(String(groups.get(b)[0].code),undefined,{numeric:true}));
+  keys.forEach(k=>{
+    const list=groups.get(k), g=list[0];
+    const head = gSort==='date' ? [el('span',null,longDay(g.day||dayKey(new Date(g.ts)))), el('span',{class:'note'}, list.length+(list.length===1?' photo':' photos'))]
+                                : [el('span',null,(g.code?g.code+'  ':'')+(g.name||'(no name)')), el('span',{class:'note'}, [g.plate, g.company].filter(Boolean).join(' · '))];
+    box.append(el('div',{class:'ghead'}, ...head));
+    list.sort((a,b)=> gSort==='date' ? (b.visitTs||b.ts)-(a.visitTs||a.ts) : (b.visitTs||b.ts)-(a.visitTs||a.ts));
+    box.append(el('div',{class:'gal'}, ...list.map(g=>card(g, gSort==='date'))));
+  });
 }
 
 // ---- VOICE ----
@@ -608,8 +727,7 @@ function openForm(v){
   const [fc,ic]=mk('v-code','Passcode',v&&v.code,true,'code'); ic.inputMode='numeric';
   const [fn,inn]=mk('v-name','Name',v&&v.name,false,'name'), [fp,ip]=mk('v-plate','Plate',v&&v.plate,true,'plate'), [fco,ico]=mk('v-company','Company',v&&v.company,false,'company');
   const say=voiceAll({code:ic,name:inn,plate:ip,company:ico});
-  const photoBox = v && v.id ? el('div',{class:'field'}, el('label',null,'Photos (up to '+MAX_PHOTOS+')'), photoStrip(v.id))
-                             : el('p',{class:'note'},'You can add photos after you save.');
+
   const err=el('p',{class:'err'});
   const actions=el('div',{class:'row'},
     el('button',{class:'btn primary',onclick:async()=>{
@@ -618,15 +736,15 @@ function openForm(v){
       const dup=visitors.find(x=>x.code===d.code && (!v || x.id!==v.id));
       if(dup){ err.textContent='Code '+d.code+' already belongs to '+(dup.name||'someone')+'.'; return; }
       const id=await saveVisitor(v&&v.id, d);
-      if(id){ if(v){ f.hidden=true; toast('Saved '+(d.name||d.code)); } else { openForm(Object.assign({id},d)); toast('Saved. Now add photos if you want.'); } }
+      if(id){ f.hidden=true; toast('Saved '+(d.name||d.code)); }
     }}, v?'Save changes':'Add visitor'),
     el('button',{class:'btn',onclick:()=>{f.hidden=true;}},'Cancel'));
   if(v) actions.append(el('button',{class:'btn danger',onclick:()=>{
     actions.replaceChildren(el('div',{class:'confirm',style:'flex:1'}, 'Delete '+(v.name||v.code)+' from the list? Past log entries stay.',
-      el('button',{class:'btn danger',onclick:async()=>{ try{ await deletePhotos(v.id); await db.doc('visitors/'+v.id).delete(); toast('Deleted'); }catch(e){ toast(errMsg(e,'Could not delete')); } f.hidden=true; }},'Delete'),
+      el('button',{class:'btn danger',onclick:async()=>{ try{ await db.doc('visitors/'+v.id).delete(); toast('Deleted'); }catch(e){ toast(errMsg(e,'Could not delete')); } f.hidden=true; }},'Delete'),
       el('button',{class:'btn',onclick:()=>openForm(v)},'Keep')));
   }},'Delete'));
-  f.append(el('div',{class:'panel',style:'padding:12px;gap:10px'}, el('h2',null, v?'Edit visitor':'New visitor'), say, fc, fn, fp, fco, photoBox, err, actions));
+  f.append(el('div',{class:'panel',style:'padding:12px;gap:10px'}, el('h2',null, v?'Edit visitor':'New visitor'), say, fc, fn, fp, fco, err, actions));
   ic.focus();
 }
 
@@ -725,7 +843,7 @@ $('prune').onclick=()=>{
     fresh.addEventListener('click',()=>listen(fresh,t=>{ q.value=cleanFor(mode==='code'?'code':'plate',t); renderResult(); q.focus(); })); }
   ['vsearch','osearch'].forEach(id=>{ const i=$(id); const h=el('div'); i.parentNode.insertBefore(h,i); h.replaceWith(withMic(i,'text')); });
 })();
-setDir(gateDir); renderToday(); renderVisitors();
+setDir(gateDir); renderToday(); renderVisitors(); setGSort(gSort);
 function start(){
   const st=$('status'); st.hidden=false; st.textContent='Connecting…';
   let got=0; const timer=setTimeout(()=>{ if(got<2) st.textContent='Still connecting. Entries are kept on this phone and sent when the connection is back.'; },10000);
@@ -737,7 +855,7 @@ function start(){
     renderVisitors(); if(!$('result').contains(document.activeElement)) renderResult(); if(!s.metadata.fromCache && !vDone){ vDone=true; ready(); }
   }, fail('visitor list')));
   unsubs.push(db.collection('log').orderBy('ts','desc').limit(1000).onSnapshot({includeMetadataChanges:true}, s=>{
-    recent=s.docs.map(d=>Object.assign({id:d.id},d.data())); renderToday(); if(!s.metadata.fromCache && !lDone){ lDone=true; ready(); }
+    recent=s.docs.map(d=>Object.assign({id:d.id},d.data())); renderToday(); if(lastVisit && !$('q').value.trim() && !$('result').contains(document.activeElement)) renderResult(); if(!s.metadata.fromCache && !lDone){ lDone=true; ready(); }
   }, fail('log')));
   setTimeout(()=>$('q').focus(),0);
 }
