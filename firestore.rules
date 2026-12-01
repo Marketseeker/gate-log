@@ -1,0 +1,23 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Only these sign-ins can read or change anything.
+    function staff() {
+      return request.auth != null
+        && request.auth.token.email.lower() in [
+          'REPLACE_WITH_EMAILS'
+        ];
+    }
+    match /visitors/{id} {
+      allow read, write: if staff();
+      // Up to 4 small photos per visitor (stored as JPEG text).
+      match /photos/{photo} {
+        allow read, delete: if staff();
+        allow create, update: if staff() && request.resource.data.data is string
+          && request.resource.data.data.size() < 1000000;
+      }
+    }
+    match /log/{id}      { allow read, write: if staff(); }
+    match /{other=**}    { allow read, write: if false; }
+  }
+}
