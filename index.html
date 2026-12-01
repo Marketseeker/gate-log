@@ -89,6 +89,11 @@ h2{font-size:15px;margin:0;font-weight:700;text-transform:uppercase;letter-spaci
 .empty{color:var(--muted);font-size:15px;padding:8px 0;margin:0}
 .confirm{display:flex;gap:8px;align-items:center;flex-wrap:wrap;background:var(--warn-bg);color:var(--warn);padding:10px;border-radius:8px;font-weight:600}
 .login{max-width:400px;margin:12vh auto 0}
+.sync{margin:0;padding:10px 12px;border-radius:8px;font-size:14px;font-weight:600;display:flex;gap:8px;align-items:center}
+.sync.off{background:var(--warn-bg);color:var(--warn)}
+.sync.up{background:var(--chip);color:var(--fg)}
+.sync.ok{background:var(--accent);color:var(--accent-fg)}
+.sync::before{content:"";width:10px;height:10px;border-radius:50%;background:currentColor;flex:0 0 auto}
 .mic-row{display:flex;gap:8px;align-items:stretch}
 .mic-row>input{flex:1 1 auto}
 .mic{flex:0 0 auto;width:52px;border-radius:8px;border:1px solid var(--line);background:var(--panel);color:var(--fg);cursor:pointer;display:grid;place-items:center;padding:0}
@@ -144,6 +149,7 @@ h2{font-size:15px;margin:0;font-weight:700;text-transform:uppercase;letter-spaci
 </header>
 
 <div class="wrap">
+  <p class="sync" id="sync" hidden role="status" aria-live="polite"></p>
   <p class="note" id="status">Connecting…</p>
 
   <!-- GATE -->
@@ -271,6 +277,38 @@ const auth=firebase.auth();
 const db=firebase.firestore();
 try{ db.enablePersistence({synchronizeTabs:true}).catch(()=>{}); }catch(e){}
 
+// ---- OFFLINE ----
+// Firestore keeps every change on this phone first and uploads it when the internet is back,
+// even if the page is closed in between. Offline, a save never "finishes", so we don't wait for it.
+const memPending=new Set(); let logPending=0, syncing=false, wasOffline=!navigator.onLine;
+function queued(promise, failMsg){
+  const tok={}; memPending.add(tok); updateSync();
+  promise.then(()=>{ memPending.delete(tok); updateSync(); }, err=>{ memPending.delete(tok); updateSync(); toast(errMsg(err, failMsg||'Could not save. Try again.')); });
+  // Online, wait briefly for the server; offline, carry on right away (it is saved on the phone).
+  return new Promise(res=>{ if(!navigator.onLine) return res('queued'); const t=setTimeout(()=>res('queued'),1500); promise.then(()=>{ clearTimeout(t); res('saved'); }, ()=>{ clearTimeout(t); res('failed'); }); });
+}
+function waitSync(){
+  if(!auth.currentUser) return;
+  syncing=true; updateSync();
+  db.waitForPendingWrites().then(()=>{ syncing=false; updateSync(); }).catch(()=>{ syncing=false; updateSync(); });
+}
+let okTimer;
+function updateSync(){
+  const el_=$('sync'); if(!el_) return;
+  const n=memPending.size+logPending;
+  if(!navigator.onLine){
+    el_.className='sync off'; el_.hidden=false;
+    el_.textContent='No internet. Keep working: everything is saved on this phone'+(n?' ('+n+' waiting)':'')+' and uploads when the internet is back.';
+    return;
+  }
+  if(n || syncing){ el_.className='sync up'; el_.hidden=false; el_.textContent='Uploading saved work'+(n?' ('+n+' left)':'')+'…'; return; }
+  if(wasOffline){ wasOffline=false; el_.className='sync ok'; el_.hidden=false; el_.textContent='Back online. Everything is uploaded.'; clearTimeout(okTimer); okTimer=setTimeout(()=>{ el_.hidden=true; },4000); return; }
+  if(!el_.classList.contains('ok')) el_.hidden=true;
+}
+window.addEventListener('offline',()=>{ wasOffline=true; updateSync(); });
+window.addEventListener('online',()=>{ waitSync(); });
+if('serviceWorker' in navigator){ window.addEventListener('load',()=>{ navigator.serviceWorker.register('sw.js').catch(()=>{}); }); }
+
 let visitors=[]; // {id, code, name, plate, company}
 let recent=[];   // log entries newest first
 let mode='code';
@@ -295,6 +333,7 @@ $('loginform').addEventListener('submit', async e=>{
   try{ await auth.signInWithEmailAndPassword($('lemail').value.trim(), $('lpass').value); }
   catch(err){
     const c=err&&err.code||'';
+    if(!navigator.onLine){ er.textContent='No internet. Signing in needs internet once. After that the gate works offline.'; er.hidden=false; $('lgo').disabled=false; $('lgo').textContent='Sign in'; return; }
     er.textContent = /invalid-credential|wrong-password|user-not-found|invalid-email|invalid-login/.test(c) ? 'That email or password is not right.' : /too-many-requests/.test(c) ? 'Too many tries. Wait a few minutes and try again.' : /network/.test(c) ? 'No internet connection.' : 'Could not sign in. Try again.';
     er.hidden=false;
   }
@@ -418,7 +457,7 @@ async function logEntry(e, forceDir){
   const doc={ts, day:dayKey(new Date(ts)), dir, code:normCode(e.code), name:e.name||'', plate:e.plate||'', company:e.company||'', known:!!e.known, by:(auth.currentUser&&auth.currentUser.email)||''};
   // Writes are queued offline and sent when the connection comes back, so don't wait on the server.
   const ref=db.collection('log').doc(); const p=ref.set(doc);
-  toast((dir==='out'?'Logged out ':'Logged in ')+(doc.name||doc.plate||doc.code)+' at '+hhmm(ts));
+  toast((dir==='out'?'Logged out ':'Logged in ')+(doc.name||doc.plate||doc.code)+' at '+hhmm(ts)+(navigator.onLine?'':' (saved on this phone)'));
   lastVisit=Object.assign({id:ref.id}, doc);
   $('q').value=''; renderResult(); window.scrollTo({top:0}); 
   p.catch(err=>toast(errMsg(err,'Could not save that entry. Try again.')));
@@ -446,7 +485,7 @@ function renderToday(){
 }
 function confirmRemove(container, x){
   const box=el('div',{class:'confirm'}, 'Remove '+(x.name||x.plate||'entry')+' at '+hhmm(x.ts)+'?',
-    el('button',{class:'btn danger',onclick:async()=>{ try{ await db.doc('log/'+x.id).delete(); toast('Entry removed'); }catch(e){ toast(errMsg(e,'Could not remove')); } box.remove(); }},'Remove'),
+    el('button',{class:'btn danger',onclick:async()=>{ const r=await queued(db.doc('log/'+x.id).delete(),'Could not remove'); if(r!=='failed') toast('Entry removed'); box.remove(); }},'Remove'),
     el('button',{class:'btn',onclick:()=>box.remove()},'Keep'));
   container.prepend(box);
 }
@@ -542,8 +581,8 @@ function visitPhotoBox(entry){
           b.set(ref, Object.assign({data}, meta));
           b.set(db.doc('photoIndex/'+ref.id), Object.assign({thumb}, meta));
           b.update(db.doc('log/'+entry.id), {photos: count()+1});
-          await b.commit();
-          savedCount.set(entry.id, count()+1); galleryStale=true; toast('Photo saved');
+          const r=await queued(b.commit(),'A photo did not upload. Take it again.');
+          if(r!=='failed'){ savedCount.set(entry.id, count()+1); galleryStale=true; toast(navigator.onLine?'Photo saved':'Photo saved on this phone. It uploads when the internet is back.'); }
         }catch(err){ toast(errMsg(err,'Could not save the photo. Try again.')); }
         busy=false; draw();
       };
@@ -741,7 +780,7 @@ function openForm(v){
     el('button',{class:'btn',onclick:()=>{f.hidden=true;}},'Cancel'));
   if(v) actions.append(el('button',{class:'btn danger',onclick:()=>{
     actions.replaceChildren(el('div',{class:'confirm',style:'flex:1'}, 'Delete '+(v.name||v.code)+' from the list? Past log entries stay.',
-      el('button',{class:'btn danger',onclick:async()=>{ try{ await db.doc('visitors/'+v.id).delete(); toast('Deleted'); }catch(e){ toast(errMsg(e,'Could not delete')); } f.hidden=true; }},'Delete'),
+      el('button',{class:'btn danger',onclick:async()=>{ const r=await queued(db.doc('visitors/'+v.id).delete(),'Could not delete'); if(r!=='failed') toast('Deleted'); f.hidden=true; }},'Delete'),
       el('button',{class:'btn',onclick:()=>openForm(v)},'Keep')));
   }},'Delete'));
   f.append(el('div',{class:'panel',style:'padding:12px;gap:10px'}, el('h2',null, v?'Edit visitor':'New visitor'), say, fc, fn, fp, fco, err, actions));
@@ -755,8 +794,8 @@ function visitorRef(id, code){
 const vdata=d=>({code:normCode(d.code),name:d.name||'',plate:d.plate||'',company:d.company||'',updated:Date.now()});
 async function saveVisitor(id, d){
   const ref=visitorRef(id, d.code);
-  try{ await ref.set(vdata(d)); return ref.id; }
-  catch(e){ toast(errMsg(e,'Could not save visitor')); return null; }
+  const r=await queued(ref.set(vdata(d)),'Could not save visitor');
+  return r==='failed' ? null : ref.id;
 }
 
 // import
@@ -786,7 +825,7 @@ $('impgo').onclick=async()=>{
       const b=db.batch();
       for(const d of rows.slice(i,i+400)) b.set(visitorRef(null,d.code), vdata(d));
       btn.textContent='Importing '+Math.min(i+400,rows.length)+'/'+rows.length;
-      await b.commit(); n=Math.min(i+400,rows.length);
+      if(await queued(b.commit(),'Import stopped. Try again.')==='failed') throw {code:'stopped'}; n=Math.min(i+400,rows.length);
     }
     $('imp').value=''; $('impfile').value=''; toast('Imported '+n+' visitors');
   }catch(e){ toast(errMsg(e,'Import stopped after '+n+' visitors. Try again.')); }
@@ -846,7 +885,9 @@ $('prune').onclick=()=>{
 setDir(gateDir); renderToday(); renderVisitors(); setGSort(gSort);
 function start(){
   const st=$('status'); st.hidden=false; st.textContent='Connecting…';
-  let got=0; const timer=setTimeout(()=>{ if(got<2) st.textContent='Still connecting. Entries are kept on this phone and sent when the connection is back.'; },10000);
+  let got=0; const timer=setTimeout(()=>{ if(got<2) st.textContent=navigator.onLine?'Still connecting. Entries are kept on this phone and sent when the connection is back.':''; if(!navigator.onLine) st.hidden=true; },10000);
+  if(!navigator.onLine) st.hidden=true;
+  updateSync(); waitSync();
   const ready=()=>{ if(++got>=2){ clearTimeout(timer); st.hidden=true; } };
   let vDone=false, lDone=false;
   const fail=what=>e=>{ st.hidden=false; st.textContent = e&&e.code==='permission-denied' ? 'This login does not have access to the gate log. Ask the site owner to add your email.' : 'Lost connection to the '+what+'. Reload the page.'; };
@@ -855,7 +896,7 @@ function start(){
     renderVisitors(); if(!$('result').contains(document.activeElement)) renderResult(); if(!s.metadata.fromCache && !vDone){ vDone=true; ready(); }
   }, fail('visitor list')));
   unsubs.push(db.collection('log').orderBy('ts','desc').limit(1000).onSnapshot({includeMetadataChanges:true}, s=>{
-    recent=s.docs.map(d=>Object.assign({id:d.id},d.data())); renderToday(); if(lastVisit && !$('q').value.trim() && !$('result').contains(document.activeElement)) renderResult(); if(!s.metadata.fromCache && !lDone){ lDone=true; ready(); }
+    recent=s.docs.map(d=>Object.assign({id:d.id},d.data())); logPending=s.docs.filter(d=>d.metadata&&d.metadata.hasPendingWrites).length; updateSync(); renderToday(); if(lastVisit && !$('q').value.trim() && !$('result').contains(document.activeElement)) renderResult(); if(!s.metadata.fromCache && !lDone){ lDone=true; ready(); }
   }, fail('log')));
   setTimeout(()=>$('q').focus(),0);
 }
